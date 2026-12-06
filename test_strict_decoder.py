@@ -18,7 +18,7 @@ with TemporaryDirectory() as t:
         assert p.pixel(50,40)[0]>220 and p.pixel(50,40)[1]<40
         assert p.pixel(45,80)[2]>220 and p.pixel(45,80)[0]<40
         assert max(q.pixel(50,60))<50 and min(blank.samples)>240
-    for stream,kind in [(stroke(99,[(10,10),(20,20)]),None),(b'\xf1\x03'+bytes(54),None),(stroke(1,[(10,10),(20,20)]),6),(color(1,1,0,style=1)+stroke(1,[(10,10),(20,20)]),None)]:
+    for stream,kind in [(stroke(99,[(10,10),(20,20)]),None),(b'\xf1\x03'+bytes(54),None),(stroke(1,[(10,10),(20,20)]),99),(color(1,1,0,style=1)+stroke(1,[(10,10),(20,20)]),None)]:
         fixture(src,streams=[stream],shape=kind);out.unlink(missing_ok=True)
         try:convert(src,out)
         except ValueError:pass

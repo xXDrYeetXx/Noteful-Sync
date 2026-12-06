@@ -107,6 +107,56 @@ def decode_strokes(rec,w,h):
         out.append(s)
     return out
 
+def circle_style(body,frame):
+    """Observed native circle records, checked against an official PDF export.
+
+    Style 0: solid outline, explicit stroke RGBA. Style 1: dashed outline,
+    RGBA in field 5, not a filled disc. Unknown variants fail closed.
+    """
+    _,_,w,h,_=frame
+    require(w>0 and h>0 and math.isclose(w,h,abs_tol=1e-5,rel_tol=1e-7)
+            and all(abs(a-b)<1e-5 for a,b in zip(body.get(2),(w,h))),
+            'Unsupported circle geometry')
+    look=record(body.get(7),(2,3,4,5,6,7,8))
+    width=look.get(2)
+    mode=record(look.get(3),(0,)).get(0)
+    require(finite([width]) and 0<width<100000 and (look.get(4),look.get(5),look.get(6))==(1,1,0)
+            and record(look.get(8),(0,)).get(0)==0,'Unsupported circle appearance')
+    keys={f.key for f in body.fields}
+    if mode==0:
+        require(keys=={1,2,7,22} and look.get(7) is not None,'Unsupported solid circle')
+        color=rgba(record(look.get(7),(0,)).get(0))
+    elif mode==1:
+        require(keys=={1,2,5,7,22} and look.get(7) is None,'Unsupported dashed circle')
+        fill=record(body.get(5),(1,2,3))
+        require(fill.get(2)==1 and fill.get(3)==0.0,'Unsupported circle dash style')
+        color=rgba(record(fill.get(1),(0,)).get(0))
+    else:raise ValueError('Unsupported circle stroke style')
+    return width,color,mode
+
+def render_circle(page,body,frame,sx,sy):
+    width,color,mode=circle_style(body,frame)
+    cx,cy,w,h,rot=frame
+    rx,ry=w/2,h/2
+    # Native export starts at the local rightmost point, proceeding clockwise.
+    # Rotation matters for the dash phase even though the outline is circular.
+    def xy(x,y):
+        return fitz.Point((cx+x*math.cos(rot)-y*math.sin(rot))*sx,
+                          (cy+x*math.sin(rot)+y*math.cos(rot))*sy)
+    k=4*(math.sqrt(2)-1)/3
+    shape=page.new_shape()
+    for pts in [
+        ((rx,0),(rx,k*ry),(k*rx,ry),(0,ry)),
+        ((0,ry),(-k*rx,ry),(-rx,k*ry),(-rx,0)),
+        ((-rx,0),(-rx,-k*ry),(-k*rx,-ry),(0,-ry)),
+        ((0,-ry),(k*rx,-ry),(rx,-k*ry),(rx,0))
+    ]:shape.draw_bezier(*(xy(x,y) for x,y in pts))
+    dash=2*width*sx
+    shape.finish(color=color[:3],width=width*sx,stroke_opacity=color[3],
+                 dashes=f'[{dash:.9g} {dash:.9g}] 0' if mode else None,
+                 lineCap=0 if mode else 1,lineJoin=1,closePath=True)
+    shape.commit(overlay=True)
+
 def plan(source):
     c=container(source); d=record(c.document,(1,2,3,4,5,6,7,8,9,10))
     require(d.get(1)==c.doc_id,'Document identity mismatch')
@@ -163,6 +213,8 @@ def plan(source):
                 file=body.get(10)
                 require(file in image_refs and file in c.file_ids() and c.objects[file].startswith(b'\xff\xd8\xff'),'Invalid image reference')
                 actual_images.add(file);used.add(file)
+            elif ek==6:
+                circle_style(body,frame)
             elif ek==20:
                 require(set(f.key for f in body.fields)=={22,1,2,7,13} and all(abs(a-b)<1e-6 for a,b in zip(body.get(2),(ew,eh))),'Unsupported line geometry')
                 look=record(body.get(7),(2,3,4,5,6,7,8));color=rgba(record(look.get(7),(0,)).get(0))
@@ -224,6 +276,9 @@ def convert_strict(source,destination):
             batch.commit(overlay=True)
             for e in elements:
                 body=e.get(6)
+                if body.get(1)==6:
+                    render_circle(page,body,e.get(2).get(1),sx,sy)
+                    continue
                 if body.get(1)!=20:continue
                 cx,cy,ew,eh,rot=e.get(2).get(1);ax,ay,bx,by=body.get(13).get(1)
                 def xy(x,y):
