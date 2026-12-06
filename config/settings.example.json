@@ -1,0 +1,10 @@
+{
+  "interval_seconds": 5,
+  "source": "bridge:Noteful Backup",
+  "drive_pdf_destination": "bridge:Noteful Converted PDFs",
+  "nextcloud_destination": "",
+  "full_audit_seconds": 300,
+  "drive_changes": true,
+  "rclone_failover": false,
+  "adaptive_polling": true
+}

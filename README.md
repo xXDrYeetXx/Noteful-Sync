@@ -1,1 +1,153 @@
-# Noteful-Sync
+# Noteful → ChatGPT
+An experimental, self-hosted bridge for reviewing handwritten work in ChatGPT
+without a Mac, manual screenshots, or repeated notebook exports.
+
+Noteful on iPad automatically backs up native .noteful files to Google Drive.
+A Linux worker pulls verified native revisions, converts supported handwriting
+to PDF, and publishes private derived files. ChatGPT reads them using the
+Google Drive connector and [custom tutoring instructions](CHATGPT_INSTRUCTIONS.md).
+
+```mermaid
+flowchart TD
+  A[iPad / Noteful] --> B[Google Drive native backups]
+  B --> C[Linux worker: verify, decode, track revisions]
+  C --> D[Private Drive folder: latest-two.png]
+  C --> E[latest_note.pdf and recent.json]
+  C --> F[notebook-index.json]
+  D --> G[ChatGPT: quick review]
+  E --> H[ChatGPT: full review]
+  F --> H
+```
+
+## Features
+- Mac-independent automated backup and read-only access to native notebooks.
+- Drive change polling, periodic reconciliation, duplicate-name handling,
+  verified downloads, incremental conversion and version retention.
+- Latest edited page and previous distinct edited page (or adjacent context),
+  side by side, as a high-resolution PNG with source revision information.
+- Complete latest PDF and revision metadata with MD5 and SHA-256 checksums.
+- Stable Drive file IDs, checksummed publication, explicit unavailable
+  placeholders for unsupported current conversions.
+- A copyable ChatGPT instruction template for efficient file retrieval,
+  integrity verification, and feedback that supports independent learning.
+
+## Requirements
+Linux, Python 3.11+, rclone with Google Drive backend and backend copyid
+support, a Google Drive account, Noteful native automatic backup to Drive,
+and a ChatGPT account with the appropriate Drive connector and image/PDF
+access. No additional AI API key is used. OAuth and ChatGPT availability
+depend on account permissions. Check the licenses of all dependencies;
+PyMuPDF is available under AGPL or commercial licensing.
+
+## Setup
+Use a dedicated Linux account and a private Drive folder. Never share notebook
+artifacts publicly. The following is a manual setup for the experimental release.
+
+1. In Noteful, enable automatic backup in native Noteful format to the Google
+   Drive folder named `Noteful Backup`. Confirm a completed .noteful backup.
+2. Create a separate private Drive folder named `Noteful Converted PDFs`.
+   Do not put derived files in the source folder.
+3. From the project directory:
+
+```sh
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+mkdir -p bin config/noteful-drive
+ln -s "$(command -v rclone)" bin/rclone
+ln -s "$(command -v rclone)" config/noteful-drive/rclone
+umask 077
+cp config/settings.example.json config/settings.json
+rclone --config config/noteful-drive/rclone.conf config
+chmod 600 config/noteful-drive/rclone.conf
+```
+
+Configure a Google Drive remote named `bridge` in the interactive rclone
+setup. Use an appropriate OAuth client and the minimum permissions that allow
+reading native backups and writing the separate derived folder. The default
+configuration expects the exact folder names above. Disable Drive changes
+if your OAuth configuration does not support that endpoint.
+
+```sh
+rclone --config config/noteful-drive/rclone.conf lsd bridge:
+.venv/bin/python worker.py run
+```
+
+Run the worker in the foreground first; after testing, use your own service
+manager to keep it running. In a second terminal:
+```sh
+.venv/bin/python worker.py status
+.venv/bin/python worker.py sync-now --wait 120
+```
+
+After a successful publication, get the four permanent file IDs:
+```sh
+rclone --config config/noteful-drive/rclone.conf lsjson \
+  'bridge:Noteful Converted PDFs' --max-depth 1 --files-only
+```
+
+Use only the four relevant IDs in [CHATGPT_INSTRUCTIONS.md](CHATGPT_INSTRUCTIONS.md).
+This is a one-time operator setup, not a ChatGPT folder search on every review.
+Connect Google Drive to ChatGPT and test a known new edit.
+
+## Published files
+| File | Purpose |
+| --- | --- |
+| latest-two.png | Fast check of recent handwriting |
+| latest_note.pdf | Full latest notebook, exact verified PDF bytes |
+| recent.json | Native revision, conversion status, selected pages, artifact IDs and checksums |
+| notebook-index.json | Other notebooks and their PDF status and IDs |
+
+Published artifacts may contain sensitive handwriting and metadata. Keep the
+destination private. IDs are pinned locally after publication; retain the state
+directory. A missing/replaced pinned file requires operator reconciliation.
+Do not discard the pin or overwrite unknown files blindly.
+
+## Limitations
+Experimental reverse engineering of observed binary layouts: embedded PDF
+pages, certain pen strokes and straight lines, and restricted blank-template
+and mixed-PDF layouts. No comprehensive format coverage. Unsupported notebooks
+and unknown annotation records may fail conversion; some unrecognized content
+could be missed. Visually compare against an official export before relying on
+a new format. Ink rendering approximates proprietary ink outlines. The worker
+does not modify live Noteful documents. No Mac or direct iCloud access is used.
+
+The PNG uses observed revisions, not individual pen timestamps. First-seen
+notebooks fall back to the last page; simultaneous page changes use descending
+page order. A stale or unavailable latest conversion produces a notice rather
+than old handwriting. Cloud upload delays, outages and non-atomic multi-file
+publication still make freshness conditional. Verify actual PDF checksums
+against current metadata and never grade a missing revision. Source failures
+can leave previously published artifacts present; check worker status when
+freshness is uncertain.
+
+Originals and previous versions are retained locally, even after source
+deletion. Monitor disk usage; configure private backup and retention policies.
+No public network listener or webhook is required. Optional Nextcloud and
+fallback rclone paths exist in the code but are disabled by default.
+The fallback path can be set via NOTEFUL_FALLBACK_BRIDGE; enabling it requires
+separately configured credentials and a manually verified identity pin.
+
+## Tests
+All included fixtures are synthetic. Run from the repository root:
+```sh
+for test in test_drive_pull.py test_adaptive.py test_watch.py test_failover.py test_latest_preview.py test_latest_pdf.py test_latency.py test_pipeline.py; do
+  .venv/bin/python "$test" || exit 1
+done
+```
+The pipeline test uses local rclone remotes and temporary directories.
+Other tests mock the Drive operations and do not require cloud credentials.
+A fresh live Drive installation still needs end-to-end validation.
+
+## Benchmark
+One observed interactive review improved from 31 seconds to 7 seconds
+after introducing the fixed preview and exact connector retrieval instructions.
+This was a single-user measurement, not a controlled latency study or a
+performance guarantee.
+
+## Privacy and licensing
+No personal notebooks, actual Drive IDs, credentials, account metadata,
+service configuration, or logs are included. Do not commit local data,
+filled-in custom instructions, state, or rclone configuration.
+This release candidate does not yet specify a project license; dependency
+licenses remain applicable. Review licensing before redistributing it.
+Not affiliated with Noteful, Google, or OpenAI.
