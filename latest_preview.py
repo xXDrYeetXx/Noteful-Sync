@@ -10,7 +10,7 @@ import fitz
 NAME = 'latest-two.png'
 META = 'recent.json'
 PDF_NAME = 'latest_note.pdf'
-VERSION = 3
+VERSION = 4
 
 def document_identity(path):
     # Read footer section names; the native document UUID survives Drive ID replacement.
@@ -47,7 +47,7 @@ def encode(data, meta):
     return data[:-12]+struct.pack('>I',len(payload))+chunk+struct.pack('>I',zlib.crc32(chunk))+data[-12:]
 
 def render(item, root, previous):
-    info={k:item.get(k) for k in ('notebook','source_modified','source_md5','pdf_source_sha256','pdf_sha256','status','pdf_path','native_id','document_id')}
+    info={k:item.get(k) for k in ('notebook','source_modified','source_md5','pdf_source_sha256','pdf_sha256','status','pdf_path','native_id','document_id','warnings')}
     info['preview_version']=VERSION
     # Native document UUID distinguishes duplicate names across Drive file replacements.
     identity=item.get('document_id') or item.get('native_id') or item['notebook']
@@ -57,11 +57,14 @@ def render(item, root, previous):
         old={'hashes':previous.get('hashes',[]),'order':[previous['page']-1] if previous.get('page') else []}
     cache={'key':info.copy(),'histories':histories}
     doc=fitz.open()
-    if item['status']=='current':
+    if item['status'] in ('current','partial'):
         with fitz.open(root/item['pdf_path']) as src:
             if not len(src) or len(src)!=item['pages']:
                 raise ValueError('Invalid preview page count')
-            hashes=[hashlib.sha256(p.read_contents()).hexdigest() for p in src]
+            # Partial PDFs wrap content in Form XObjects; hash rendered pixels
+            # rather than identical wrapper drawing commands.
+            hashes=[hashlib.sha256(p.get_pixmap(matrix=fitz.Matrix(.5,.5),alpha=False).samples
+                      if item['status']=='partial' else p.read_contents()).hexdigest() for p in src]
             prior=old.get('hashes',[])
             order=[i for i in old.get('order',[]) if isinstance(i,int) and 0<=i<len(src)]
             # Track distinct pages across observed revisions. Same-revision ties:
@@ -99,12 +102,13 @@ def render(item, root, previous):
                 page.insert_image(fitz.Rect(px,116,px+pix.width,116+pix.height),pixmap=pix)
                 x+=w+gap
             title='Two-page preview | newest on left' if right is not None else 'Single-page notebook'
+            if item['status']=='partial':title='PARTIAL CONVERSION - content may be missing; do not grade'
     else:
         page=doc.new_page(width=1550,height=140)
         title='UNAVAILABLE - no verified current handwriting'
     label=str(item['notebook']).encode('ascii','replace').decode().replace('\n',' ')[:75]
     page.insert_text((18,30),label,fontsize=21)
-    page.insert_text((18,58),title,fontsize=19)
+    page.insert_text((18,58),title,fontsize=19,color=(.65,.2,0) if item['status']=='partial' else (0,0,0))
     page.insert_text((18,82),f"Native revision: {item.get('source_modified','unknown')}   MD5: {item.get('source_md5','unknown')}",fontsize=16)
     data=encode(page.get_pixmap().tobytes('png'),info)
     doc.close()
@@ -132,7 +136,7 @@ def publish_checked(name,data,remote,known_id,temp,destination,call):
 
 def latest_pdf_bytes(item,root):
     """Reuse verified PDF bytes, or produce a deterministic unavailable notice."""
-    if item['status']=='current':
+    if item['status'] in ('current','partial'):
         data=(root/item['pdf_path']).read_bytes()
         # Current status is established by drive_publish against the manifest.
         with fitz.open(stream=data,filetype='pdf') as d:
@@ -162,7 +166,7 @@ def publish_latest_pdf(item,root,state,temp,destination,found,call):
     id,md5,changed=publish_checked(PDF_NAME,data,found.get(PDF_NAME),old.get('id'),temp,destination,call)
     record=dict(id=id,md5=md5,sha256=hashlib.sha256(data).hexdigest(),
                 source_modified=item.get('source_modified'),source_md5=item.get('source_md5'),
-                status=item['status'],pages=item.get('pages') if item['status']=='current' else 0)
+                status=item['status'],pages=item.get('pages') if item['status'] in ('current','partial') else 0)
     if old!=record:
         atomic_json(path,record)
     return record,changed

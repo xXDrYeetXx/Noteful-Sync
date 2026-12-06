@@ -46,6 +46,28 @@ with tempfile.TemporaryDirectory() as t,patch.object(subprocess,'run',fake):
  meta=json.loads(files['recent.json']); assert meta['latest_pdf_md5']==hashlib.md5(files['latest_note.pdf']).hexdigest() and meta['latest_pdf_status']=='current'
  status,_=w.cycle('b',status,5,[entry],r)
  assert not status["drive_pdf_metrics"]["preview"]["uploaded"] and not status['drive_pdf_metrics']['preview']['pdf_uploaded'] and not status['drive_pdf_metrics']['preview']['metadata_uploaded'] and status['unchanged']==1 and not status['drive_pdf_metrics']['index_uploaded']
+ # Publish a new revision with one unsupported active element.
+ fixture(source,50,shape=99)
+ data=source.read_bytes()
+ changed=dict(entry,Size=len(data),Hashes={'md5':hashlib.md5(data).hexdigest()},ModTime='2026-01-01T00:00:01Z')
+ with patch.object(r,'get',return_value=b'corrupt'):
+  status,_=w.cycle('partial',status,5,[changed],r)
+ assert status['state']=='degraded' and status['conversion_warning_count']==1 and status['conversion_error_count']==0,status
+ assert status['drive_pdf_metrics']['partial']==1 and status['drive_pdf_metrics']['current']==0,status
+ meta=json.loads(files['recent.json'])
+ assert meta['status']==meta['latest_pdf_status']=='partial' and meta['warnings']
+ assert b'"status": "partial"' in files['latest-two.png']
+ assert json.loads(files['notebook-index.json'])['notebooks'][0]['status']=='partial'
+ import fitz
+ with fitz.open(stream=files['latest_note.pdf'],filetype='pdf') as doc:assert 'PARTIAL CONVERSION' in doc[0].get_text()
+ status,_=w.cycle('partial-unchanged',status,5,[changed],r)
+ assert status['unchanged']==1 and status['conversion_warning_count']==1 and not status['drive_pdf_metrics']['preview']['uploaded']
+ fixture(source,60);data=source.read_bytes()
+ recovered=dict(entry,Size=len(data),Hashes={'md5':hashlib.md5(data).hexdigest()},ModTime='2026-01-01T00:00:02Z')
+ with patch.object(r,'get',return_value=b'corrupt'):
+  status,_=w.cycle('recovered',status,5,[recovered],r)
+ assert status['state']=='idle' and status['drive_pdf_metrics']['current']==1 and status['conversion_warning_count']==0,status
+ assert json.loads(files['recent.json'])['status']=='current'
  with patch.object(r,'get',side_effect=[b'{"nextPageToken":"2","changes":[{}]}',b'{"newStartPageToken":"3"}']):
   assert r.check('1')==('2',True) and r.check('2')==('3',False)
  print('PASS: bad media fallback, isolated publication, index, unchanged repeat and pagination')

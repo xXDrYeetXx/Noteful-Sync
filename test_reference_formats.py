@@ -53,6 +53,9 @@ a=decode_strokes(layer(extended(pts,[(0.,0.),(.75,.5),(0.,0.),(0.,0.)])),100.,10
 assert a.points==[(10.,10.,1.),(50.,10.,1.)] and a.mask is None
 a=decode_strokes(layer(extended(pts,[(0.,0.),(1.,.5),(1.,1.),(1.,1.)])),100.,100.)[0]
 assert abs(a.points[-1][0]-25)<.001 and a.mask is None
+# Same terminal suffix layout with its boundary at segment zero.
+a=decode_strokes(layer(extended(pts,[(1.,.5),(1.,1.),(1.,1.),(1.,1.)])),100.,100.)[0]
+assert len(a.points)==1 and abs(a.points[0][0]-20)<.001 and a.points[0][1:]==(10.,1.) and a.mask is None
 for data in [extended(pts,[(0.,0.)]*4,extra=b'\x01'+bytes(7)),extended(pts,[(1.,1.)]*4),extended([(10.,10.),(20.,20.),(30.,10.),(40.,10.),(50.,10.)],[(0.,0.)]*4)]:
     try:decode_strokes(layer(data),100.,100.)
     except ValueError:pass

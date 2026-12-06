@@ -97,7 +97,7 @@ def archive_file(src, dest):
 
 def converter_fingerprint():
     """Hash every source module used by the converter, including vendor parsers."""
-    paths=[CONVERTER,CONVERTER.parent/"strict_decoder.py",CONVERTER.parent/"ink_render.py"]
+    paths=[CONVERTER,CONVERTER.parent/"strict_decoder.py",CONVERTER.parent/"ink_render.py",CONVERTER.parent/"partial_decoder.py"]
     paths += sorted((CONVERTER.parent/"noteful_reader").glob("*.py"))
     h=hashlib.sha256()
     for path in paths:
@@ -144,12 +144,12 @@ def convert_all(manifest, cycle_id, active=None):
             fd, tmp = tempfile.mkstemp(dir=out.parent, prefix=".convert-", suffix=".pdf")
             os.close(fd)
             # Validate within the child so large PDF rendering allocations are released.
-            validation = ("import sys,json,fitz; from noteful_to_pdf import convert; "
-                          "convert(sys.argv[1],sys.argv[2]); "
+            validation = ("import sys,json,fitz; from noteful_to_pdf import best_effort; "
+                          "result=best_effort(sys.argv[1],sys.argv[2]); "
                           "d=fitz.open(sys.argv[2]); "
                           "assert d.is_pdf and not d.is_encrypted and len(d)>0; "
                           "[None for p in d if p.get_pixmap(matrix=fitz.Matrix(.25,.25),alpha=False) is None]; "
-                          "print(json.dumps({'validated_pages':len(d)})); d.close()")
+                          "print(json.dumps({'validated_pages':len(d),'status':result['status'],'warnings':result['warnings']})); d.close()")
             log(f"Converting {key}")
             proc = subprocess.run([sys.executable, "-c", validation, str(src), tmp],
                                   cwd=CONVERTER.parent, env=child_env,
@@ -164,7 +164,11 @@ def convert_all(manifest, cycle_id, active=None):
                 raise RuntimeError(reason)
             if digest(src) != sha:
                 raise RuntimeError("source changed during conversion; retry next cycle")
-            pages = json.loads(proc.stdout.strip().splitlines()[-1])["validated_pages"]
+            result = json.loads(proc.stdout.strip().splitlines()[-1])
+            pages = result["validated_pages"]
+            require_status = result.get("status")
+            if require_status not in ("current","partial") or bool(result.get("warnings")) != (require_status=="partial"):
+                raise ValueError("Invalid converter warning status")
             if not isinstance(pages,int) or pages < 1:
                 raise ValueError("invalid generated PDF")
             pdf_hash = digest(Path(tmp))
@@ -173,7 +177,8 @@ def convert_all(manifest, cycle_id, active=None):
             os.replace(tmp, out)
             tmp = None
             manifest[key] = {"source_sha256": sha, "converter_sha256": converter_hash,
-                             "pdf_sha256": pdf_hash, "pages": pages, "converted_at": now()}
+                             "pdf_sha256": pdf_hash, "pages": pages, "converted_at": now(),
+                             "conversion_status": require_status, "warnings": result["warnings"]}
             atomic_json(STATE / "manifest.json", manifest)
             if key in failures:
                 del failures[key]
@@ -284,15 +289,18 @@ def cycle(request, previous, interval, entries=None, reader=None):
                 errors.append(f"Nextcloud publish: {e}")
     except Exception as e:
         errors.append(str(e))
-    status.update(state="error" if errors else ("degraded" if conversion_errors else "idle"), phase="complete", completed_at=now(),
+    partial_count = (drive_metrics or {}).get("partial",0) if "c" in locals() and c.get("drive_pdf_destination") else sum(m.get("conversion_status")=="partial" for m in manifest.values()) if "manifest" in locals() else 0
+    status.update(state="error" if errors else ("degraded" if conversion_errors or partial_count else "idle"), phase="complete", completed_at=now(),
                   last_completed_request=request, converted=converted, unchanged=skipped,
                   source=source_state, nextcloud=destination_state, errors=errors, sync=sync_metrics,
                   drive_pdf_publish=drive_state, drive_pdf_metrics=drive_metrics,
                   conversion_error_count=len(conversion_errors), conversion_errors_file="state/conversion_report.json",
                   next_run_at=(dt.datetime.now(dt.timezone.utc)+dt.timedelta(seconds=interval)).isoformat(timespec="seconds"),
                   interval_seconds=interval)
+    status["conversion_warning_count"] = partial_count
+    status["conversion_backlog"] = sum(e.endswith(": deferred to next full cycle (conversion time budget)") for e in conversion_errors)
     atomic_json(STATE / "conversion_report.json", {"converted": converted, "unchanged": skipped, "errors": conversion_errors, "checked_at": now()})
-    if not errors and not conversion_errors:
+    if not errors and not conversion_errors and not status["conversion_warning_count"]:
         status["last_success"] = status["completed_at"]
     atomic_json(STATE / "status.json", status)
     log(f"Cycle complete: source={source_state} nextcloud={destination_state} converted={converted} unchanged={skipped} errors={len(errors)} conversion_errors={len(conversion_errors)}")
@@ -301,6 +309,12 @@ def cycle(request, previous, interval, entries=None, reader=None):
 def stop(*_):
     global stopping
     stopping = True
+
+def full_cycle_required(previous, manual, config_changed, converter_changed, last_audit, elapsed, audit_seconds, bridge):
+    """A budget-deferred conversion is pending work, not an unchanged source."""
+    return bool(manual or config_changed or converter_changed or previous.get("errors")
+                or previous.get("conversion_backlog",0)>0 or not last_audit
+                or elapsed>=audit_seconds or not bridge)
 
 def run():
     signal.signal(signal.SIGTERM, stop)
@@ -362,10 +376,10 @@ def run():
                             watch.dirty.clear()
                         previous.update(watch.status())
                     converter_version = converter_fingerprint()
-                    full = (manual or c != last_config or converter_version != last_converter
-                            or previous.get("errors") or not last_audit
-                            or time.monotonic()-last_audit >= c.get("full_audit_seconds",300)
-                            or not c.get("source","").startswith("bridge:"))
+                    full = full_cycle_required(previous, manual, c != last_config,
+                            converter_version != last_converter, last_audit,
+                            time.monotonic()-last_audit, c.get("full_audit_seconds",300),
+                            c.get("source","").startswith("bridge:"))
                     if not full:
                         from drive_pull import list_entries, fingerprint, index_fingerprint
                         t = time.monotonic()

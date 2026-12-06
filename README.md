@@ -110,12 +110,12 @@ Supports standard straight lines, filled end arrows, solid and dashed circle out
 rectangles, closed polygon paths, cubic Bezier paths, unrotated JPEG elements
 with rectangular cropping, flat imported PDF outlines and
 blank pages. Other active shapes, unsupported line styles, additional annotation collections,
-unknown ink flags, nonrectangular crops or unrecognized records fail closed rather than
-silently omitting content. No universal format coverage. Ink outlines, pressure widths, rounded corner geometry, and some style details
+unknown ink flags, nonrectangular crops or unrecognized records trigger the
+warning-bearing partial-conversion fallback where safe. No universal format coverage. Ink outlines, pressure widths, rounded corner geometry, and some style details
 are approximations. Finite off-page pen strokes are clipped at the page boundary;
-extreme coordinates are rejected. The two observed flag-18 straightened ink
-mask patterns are handled according to reference PDF comparisons; other
-extended mask variants are rejected. Image cropping is visual clipping, not
+extreme coordinates are rejected. Observed flag-18 straightened ink mask patterns are handled using reference
+PDF comparisons and one native-thumbnail comparison; unverified variants
+are omitted with warnings in best-effort mode. Image cropping is visual clipping, not
 redaction of the embedded source image. Page rendering is not guaranteed
 pixel-identical to Noteful; compare against an official export before relying
 on a new format. The worker never writes to native source files.
@@ -129,7 +129,8 @@ local extension. The strict validation and vector PDF adapter are separate.
 The PNG uses observed revisions, not individual pen timestamps. First-seen
 notebooks fall back to the last page; simultaneous page changes use descending
 page order. A stale or unavailable latest conversion produces a notice rather
-than old handwriting. Cloud upload delays, outages and non-atomic multi-file
+than old handwriting. A partial latest conversion displays recovered content
+with a prominent warning, never an unqualified current status. Cloud upload delays, outages and non-atomic multi-file
 publication still make freshness conditional. Verify actual PDF checksums
 against current metadata and never grade a missing revision. Source failures
 can leave previously published artifacts present; check worker status when
@@ -145,7 +146,7 @@ separately configured credentials and a manually verified identity pin.
 ## Tests
 All included fixtures are synthetic. Run from the repository root:
 ```sh
-for test in test_arrow.py test_reference_formats.py test_outline_bounds.py test_circles.py test_strict_decoder.py test_drive_pull.py test_adaptive.py test_watch.py test_failover.py test_latest_preview.py test_latest_pdf.py test_latency.py test_pipeline.py; do
+for test in test_rebuild_backlog.py test_partial_conversion.py test_arrow.py test_reference_formats.py test_outline_bounds.py test_circles.py test_strict_decoder.py test_drive_pull.py test_adaptive.py test_watch.py test_failover.py test_latest_preview.py test_latest_pdf.py test_latency.py test_pipeline.py; do
   .venv/bin/python "$test" || exit 1
 done
 ```
@@ -166,3 +167,31 @@ filled-in custom instructions, state, or rclone configuration.
 This project does not yet specify a project-wide license; vendored code retains its MIT license and dependency
 licenses remain applicable. Review licensing before redistributing it.
 Not affiliated with Noteful, Google, or OpenAI.
+
+## Best-effort conversion and rebuild continuation
+
+The worker and CLI first attempt strict conversion. If the native package,
+document identity and active page order are valid but a feature cannot be
+rendered, the fallback recovers independently validated page backgrounds,
+ink and elements. Unknown record boundaries stop ink recovery on that
+stream rather than guessing; unsupported objects are omitted with warnings.
+Unknown layer visibility prevents rendering potentially hidden ink.
+Unrecoverable package corruption or ambiguous page ordering still fails.
+Every page of a partial PDF has a visible warning in a separate margin.
+The latest PNG also has a visible warning, and recent.json and the index
+carry status "partial" and page-specific warning details. Partial files
+are not suitable for grading or claiming that handwriting is complete.
+The previous PDF is retained in local version history when replaced.
+
+The standalone CLI defaults to best effort; use --strict to reject any
+unsupported content. The legacy Python convert() entry point remains
+strict; best_effort() returns conversion status, warnings and stroke counts.
+Budget-deferred conversions force another full worker cycle without
+waiting for the periodic audit. Cached unsupported formats do not cause
+a tight retry loop. The time limits remain in place.
+
+The decoder was exercised on a private corpus of 75 notebooks with all
+75 live PDFs verified after the backlog and residual-ink fixes. This is
+not a claim of universal Noteful compatibility or exact visual equivalence.
+Synthetic tests cover the partial fallback, metadata, corrupt-source
+rejection, recovery and continuation scheduling.

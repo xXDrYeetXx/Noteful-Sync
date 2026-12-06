@@ -122,7 +122,8 @@ def normalize_straightened(s):
     """Narrow support for observed flag 18, confirmed by native PDF vectors.
 
     Straightened paths remain continuous across interior masks. A terminal
-    erased suffix trims the line at (1-b) within its boundary segment.
+    erased suffix trims the line at (1-b) within its boundary segment,
+    with a residual dot for the observed first-segment boundary variant.
     Only the observed monotone, collinear, non-pressure variants are accepted.
     Other extended flag/mask combinations are rejected.
     """
@@ -138,7 +139,6 @@ def normalize_straightened(s):
         require(abs(u*dy-v*dx)/length<=.0001*max(1,length),'Noncollinear extended stroke')
         ts.append((u*dx+v*dy)/length**2)
     require(all(a<=b for a,b in zip(ts,ts[1:])),'Nonmonotone extended stroke')
-    require(m[0]==(0.,0.),'Unsupported leading extended mask')
     cut=len(m)
     while cut>0 and m[cut-1]==(1.,1.):cut-=1
     if cut<len(m):
@@ -146,9 +146,14 @@ def normalize_straightened(s):
                 and all(pair==(0.,0.) for pair in m[:cut-1]),'Unsupported extended suffix mask')
         a,b=p[cut-1],p[cut];t=1-m[cut-1][1]
         end=tuple(x+(y-x)*t for x,y in zip(a,b))
-        s.points=[p[0],end]
+        if cut==1:
+            # The native thumbnail for this observed layout shows a single
+            # residual dot at the second point, not a partial line.
+            s.points=[p[1]]
+        else:
+            s.points=[p[0],end]
     else:
-        require(m[-1]==(0.,0.) and all(pair==(0.,0.) or
+        require(m[0]==(0.,0.) and m[-1]==(0.,0.) and all(pair==(0.,0.) or
                 (0<pair[0]<1 and 0<pair[1]<1 and sum(pair)>=1) for pair in m),
                 'Unsupported extended interior mask')
         s.points=[p[0],p[-1]]
@@ -297,6 +302,38 @@ def imported_outline(c,pages):
         targets.add((title,page));result.append((rank,[1,title,page]))
     return [row for _,row in sorted(result)]
 
+def validate_element(c,e,w,h,image_refs):
+    record(e,(1,2,4,5,6,7,8,9,10))
+    require(e.get(4)==0 and e.get(8)==1.0 and e.get(9)==0,'Unsupported element flags')
+    frame=record(e.get(2),(1,)).get(1)
+    require(isinstance(frame,list) and len(frame)==5 and finite(frame),'Invalid element geometry')
+    cx,cy,ew,eh,rotation=frame
+    require(0<=ew<=2*w and 0<=eh<=2*h and abs(cx)<=2*w and abs(cy)<=2*h,'Element outside supported geometry')
+    body=record(e.get(6),(1,2,5,7,10,11,12,13,20,21,22,24))
+    ek=body.get(1)
+    require(body.get(22)==288,'Unsupported element version')
+    if ek==1:
+        require(body.get(21) in (None,0) and body.get(24)==1 and abs(rotation)<1e-6 and ew>0 and eh>0,'Unsupported cropped/rotated image')
+        file=body.get(10)
+        require(file in image_refs and file in c.file_ids() and c.objects[file].startswith(b'\xff\xd8\xff'),'Invalid image reference')
+        if body.get(12):crop_geometry(body,frame)
+        return file
+    elif ek in (3,12,21):
+        solid_shape_style(body,frame)
+    elif ek==6:
+        circle_style(body,frame)
+    elif ek==20:
+        require(set(f.key for f in body.fields)=={22,1,2,7,13} and all(abs(a-b)<1e-6 for a,b in zip(body.get(2),(ew,eh))),'Unsupported line geometry')
+        look=record(body.get(7),(2,3,4,5,6,7,8));color=rgba(record(look.get(7),(0,)).get(0))
+        require((look.get(4),look.get(5),look.get(6))==(1,1,0) and record(look.get(8),(0,)).get(0) in (0,1) and record(look.get(3),(0,)).get(0)==0 and finite([look.get(2)]) and 0<look.get(2)<max(w,h),'Unsupported line appearance')
+        geo=record(body.get(13),(1,2));require(geo.get(2)==[0,1],'Unsupported line path');pts=geo.get(1)
+        require(len(pts)==4 and finite(pts) and all(-1e-5<=v<=lim+1e-5 for v,lim in zip(pts,(ew,eh,ew,eh))),'Invalid line points')
+        if look.get(8).get(0)==1:
+            require(math.hypot(pts[2]-pts[0],pts[3]-pts[1])>4.5*look.get(2),'Unsupported short arrow')
+    else:
+        raise ValueError('Unsupported active element kind '+str(ek))
+    return None
+
 def plan(source):
     c=container(source); d=record(c.document,(1,2,3,4,5,6,7,8,9,10))
     require(d.get(1)==c.doc_id,'Document identity mismatch')
@@ -340,35 +377,8 @@ def plan(source):
             elements=collection(rec.get(5))
         actual_images=set()
         for e in elements:
-            record(e,(1,2,4,5,6,7,8,9,10))
-            require(e.get(4)==0 and e.get(8)==1.0 and e.get(9)==0,'Unsupported element flags')
-            frame=record(e.get(2),(1,)).get(1)
-            require(isinstance(frame,list) and len(frame)==5 and finite(frame),'Invalid element geometry')
-            cx,cy,ew,eh,rotation=frame
-            require(0<=ew<=2*w and 0<=eh<=2*h and abs(cx)<=2*w and abs(cy)<=2*h,'Element outside supported geometry')
-            body=record(e.get(6),(1,2,5,7,10,11,12,13,20,21,22,24))
-            ek=body.get(1)
-            require(body.get(22)==288,'Unsupported element version')
-            if ek==1:
-                require(body.get(21) in (None,0) and body.get(24)==1 and abs(rotation)<1e-6 and ew>0 and eh>0,'Unsupported cropped/rotated image')
-                file=body.get(10)
-                require(file in image_refs and file in c.file_ids() and c.objects[file].startswith(b'\xff\xd8\xff'),'Invalid image reference')
-                if body.get(12):crop_geometry(body,frame)
-                actual_images.add(file);used.add(file)
-            elif ek in (3,12,21):
-                solid_shape_style(body,frame)
-            elif ek==6:
-                circle_style(body,frame)
-            elif ek==20:
-                require(set(f.key for f in body.fields)=={22,1,2,7,13} and all(abs(a-b)<1e-6 for a,b in zip(body.get(2),(ew,eh))),'Unsupported line geometry')
-                look=record(body.get(7),(2,3,4,5,6,7,8));color=rgba(record(look.get(7),(0,)).get(0))
-                require((look.get(4),look.get(5),look.get(6))==(1,1,0) and record(look.get(8),(0,)).get(0) in (0,1) and record(look.get(3),(0,)).get(0)==0 and finite([look.get(2)]) and 0<look.get(2)<max(w,h),'Unsupported line appearance')
-                geo=record(body.get(13),(1,2));require(geo.get(2)==[0,1],'Unsupported line path');pts=geo.get(1)
-                require(len(pts)==4 and finite(pts) and all(-1e-5<=v<=lim+1e-5 for v,lim in zip(pts,(ew,eh,ew,eh))),'Invalid line points')
-                if look.get(8).get(0)==1:
-                    require(math.hypot(pts[2]-pts[0],pts[3]-pts[1])>4.5*look.get(2),'Unsupported short arrow')
-            else:
-                raise ValueError('Unsupported active element kind '+str(ek))
+            file=validate_element(c,e,w,h,image_refs)
+            if file is not None:actual_images.add(file);used.add(file)
         require(actual_images==image_refs,'Unmapped page image reference')
         out.append((bid,idx,kind,w,h,strokes,elements))
     require(seen==set(c.record_ids()),'Unmapped annotation records')
@@ -410,8 +420,11 @@ def render_line(page,body,frame,sx,sy):
                        width=width*sx,lineCap=1,overlay=True)
 
 def convert_strict(source,destination):
-    from ink_render import render_ink
     c,pages=plan(source)
+    return render_planned(c,pages,destination,imported_outline(c,c.document.get(2).get(0)))
+
+def render_planned(c,pages,destination,toc=None):
+    from ink_render import render_ink
     stats={};counts={}
     with ExitStack() as stack:
         doc=stack.enter_context(fitz.open())
@@ -468,7 +481,6 @@ def convert_strict(source,destination):
                 render_line(page,body,e.get(2).get(1),sx,sy)
             stats[index+1]=len(strokes)
             counts[index+1]=len(elements)
-        toc=imported_outline(c,c.document.get(2).get(0))
         if toc:doc.set_toc(toc)
         doc.save(destination,garbage=4,deflate=True)
     print('Decoded strokes by page:',stats)

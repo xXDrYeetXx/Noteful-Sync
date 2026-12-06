@@ -20,7 +20,7 @@ Determine review scope before retrieval.
 
 3. Never list Drive folders or search for notebooks. The server automatically identifies, converts, and publishes the latest notebook at permanent file IDs.
 
-4. Check embedded revision timestamps and conversion status. If my latest edit appears missing, retry for up to 15 seconds. Avoid downloading unchanged files repeatedly. Never grade stale, unavailable, or incompletely rendered handwriting.
+4. Check embedded revision timestamps and conversion status. If my latest edit appears missing, retry for up to 15 seconds. Avoid downloading unchanged files repeatedly. Never grade stale, unavailable, or partial/incompletely rendered handwriting. If status is partial, disclose the warning; review only clearly visible content without asserting completeness.
 
 5. Retrieve recent.json when additional freshness verification is needed. Use its native notebook ID for targeted metadata verification.
 

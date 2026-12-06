@@ -56,7 +56,8 @@ def publish(destination, notebooks, pdf, state, manifest, stopping, initial=None
             item.update(pdf_path=str(outrel), pdf_source_sha256=m.get("source_sha256"),
                         converted_at=m.get("converted_at"), pages=m.get("pages"), pdf_sha256=m.get("pdf_sha256"))
             if native.is_file() and m.get("converter_sha256")==converter_hash and m.get("source_sha256") == hash_file(native, "sha256") and source["md5"] == hash_file(native, "md5"):
-                item["status"] = "current"
+                item["status"] = m.get("conversion_status","current")
+                if item["status"] == "partial":item["warnings"]=m.get("warnings",[])
             else:
                 item["status"] = "previous_version"
             expected[str(outrel)] = (rendered.stat().st_size, hash_file(rendered,"md5"))
@@ -116,7 +117,7 @@ def publish(destination, notebooks, pdf, state, manifest, stopping, initial=None
                 item["pdf_drive_id"] = found[item["pdf_path"]]["ID"]
         records.sort(key=lambda r:(r["notebook"],r["source_md5"] or "",r.get("pdf_path","")))
         index = {"source_verified_at": snapshot["verified_at"],
-                 "notice": "Check status before treating a PDF as current. Unsupported notes remain in native backup. No public sharing. Timestamp is the source snapshot at last index content change; server status tracks later verification.",
+                 "notice": "Check status before treating a PDF as current. Partial PDFs may omit unsupported content; do not grade from them. Original native backups remain intact. No public sharing. Timestamp is the source snapshot at last index content change; server status tracks later verification.",
                  "notebooks": records}
         cache = state / "published_index.json"
         try:
@@ -136,5 +137,5 @@ def publish(destination, notebooks, pdf, state, manifest, stopping, initial=None
         if not cache.exists() or cache.read_bytes() != indexfile.read_bytes():
             from worker import atomic_json
             atomic_json(cache,index)
-    counts = {k:sum(r["status"]==k for r in records) for k in ("current","previous_version","unavailable")}
+    counts = {k:sum(r["status"]==k for r in records) for k in ("current","partial","previous_version","unavailable")}
     return {"preview":preview,"verified_pdfs":len(expected), "pdfs_uploaded":len(changed), "index_uploaded":index_changed, **counts}
