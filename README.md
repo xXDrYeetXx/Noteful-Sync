@@ -1,11 +1,12 @@
-# Noteful-Sync: Noteful → ChatGPT
-An experimental, self-hosted bridge for reviewing handwritten work in ChatGPT
-without a Mac, manual screenshots, or repeated notebook exports.
+# Noteful-Sync: Noteful → AI assistants
+An experimental, self-hosted bridge for reviewing handwritten work with an AI
+assistant without a Mac, manual screenshots, or repeated notebook exports.
 
 Noteful on iPad automatically backs up native .noteful files to Google Drive.
 A Linux worker pulls verified native revisions, converts supported handwriting
-to PDF, and publishes private derived files. ChatGPT reads them using the
-Google Drive connector and [custom tutoring instructions](CHATGPT_INSTRUCTIONS.md).
+to PDF, and publishes private derived files. A compatible AI assistant reads
+them through its Google Drive integration using [custom review instructions](AI_INSTRUCTIONS.md).
+The worker is independent of the AI provider.
 
 ```mermaid
 flowchart TD
@@ -14,8 +15,8 @@ flowchart TD
   C --> D[Private Drive folder: latest-two.png]
   C --> E[latest_note.pdf and recent.json]
   C --> F[notebook-index.json]
-  D --> G[ChatGPT: quick review]
-  E --> H[ChatGPT: full review]
+  D --> G[AI assistant: quick review]
+  E --> H[AI assistant: full review]
   F --> H
 ```
 
@@ -26,17 +27,20 @@ flowchart TD
 - Latest edited page and previous distinct edited page (or adjacent context),
   side by side, as a high-resolution PNG with source revision information.
 - Complete latest PDF and revision metadata with MD5 and SHA-256 checksums.
-- Stable Drive file IDs, checksummed publication, explicit unavailable
-  placeholders for unsupported current conversions.
-- A copyable ChatGPT instruction template for efficient file retrieval,
+- Stable Drive file IDs, checksummed publication, warning-bearing partial
+  conversions, and explicit unavailable notices when recovery is unsafe.
+- A provider-neutral AI instruction template for efficient file retrieval,
   integrity verification, and feedback that supports independent learning.
 
 ## Requirements
 Linux, Python 3.11+, rclone with Google Drive backend and backend copyid
 support, a Google Drive account, Noteful native automatic backup to Drive,
-and a ChatGPT account with the appropriate Drive connector and image/PDF
-access. No additional AI API key is used. OAuth and ChatGPT availability
-depend on account permissions. Check the licenses of all dependencies;
+and, for AI-assisted review, an assistant with custom or project instructions,
+a Google Drive integration that can retrieve the published files, and visual
+image/PDF access. Full-notebook integrity checks also require access to raw
+PDF bytes and a checksum calculation tool. No AI API key is used by the worker.
+Integration capabilities, availability and permissions vary by provider.
+Check the licenses of all dependencies;
 PyMuPDF is available under AGPL or commercial licensing.
 
 ## Setup
@@ -85,9 +89,24 @@ rclone --config config/noteful-drive/rclone.conf lsjson \
   'bridge:Noteful Converted PDFs' --max-depth 1 --files-only
 ```
 
-Use only the four relevant IDs in [CHATGPT_INSTRUCTIONS.md](CHATGPT_INSTRUCTIONS.md).
-This is a one-time operator setup, not a ChatGPT folder search on every review.
-Connect Google Drive to ChatGPT and test a known new edit.
+## Connect your AI assistant
+
+1. Enable the assistant's Google Drive connector, plugin, extension or equivalent
+   authorized file-access integration.
+2. Fill in the four artifact IDs in [AI_INSTRUCTIONS.md](AI_INSTRUCTIONS.md)
+   and paste the template into the assistant's custom, project or equivalent
+   persistent instructions. Keep the filled-in version private.
+3. Verify that the assistant can retrieve the actual PNG and PDF by ID or
+   direct Drive link, inspect handwriting visually, and check revision metadata.
+   Test a known new edit. This is a one-time setup, not a recurring folder search.
+
+ChatGPT is one tested example; see [ChatGPT-specific setup](CHATGPT_INSTRUCTIONS.md).
+Other assistants can use the same workflow if their integrations meet the
+requirements above. A Drive integration that only returns indexed text or
+snippets is not sufficient for reliable handwriting review. If an assistant
+cannot retrieve raw PDF bytes or verify a checksum, it must disclose that
+limitation rather than claim a verified full-notebook review. No compatibility
+with every AI product is implied.
 
 ## Published files
 | File | Purpose |
@@ -156,8 +175,8 @@ A fresh live Drive installation still needs end-to-end validation.
 
 ## Benchmark
 One observed interactive review improved from 31 seconds to 7 seconds
-after introducing the fixed preview and exact connector retrieval instructions.
-This was a single-user measurement, not a controlled latency study or a
+after introducing the fixed preview and exact connector retrieval instructions
+in ChatGPT. This was a single-user measurement, not a controlled latency study or a
 performance guarantee.
 
 ## Privacy and licensing
