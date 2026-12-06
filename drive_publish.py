@@ -38,6 +38,8 @@ def publish(destination, notebooks, pdf, state, manifest, stopping, initial=None
         return drive_pull.run_drive(args + list(parts), check=True, timeout=300,
                               stdout=subprocess.PIPE if capture else None)
     snapshot = json.loads((state / "drive_index.json").read_text())
+    from worker import converter_fingerprint
+    converter_hash = converter_fingerprint()
     records = []
     expected = {}
     for source in snapshot["files"]:
@@ -52,8 +54,8 @@ def publish(destination, notebooks, pdf, state, manifest, stopping, initial=None
                 "source_md5": source["md5"], "status": "unavailable"}
         if rendered.is_file() and m.get("pdf_sha256") == hash_file(rendered, "sha256"):
             item.update(pdf_path=str(outrel), pdf_source_sha256=m.get("source_sha256"),
-                        converted_at=m.get("converted_at"), pages=m.get("pages"))
-            if native.is_file() and m.get("source_sha256") == hash_file(native, "sha256") and source["md5"] == hash_file(native, "md5"):
+                        converted_at=m.get("converted_at"), pages=m.get("pages"), pdf_sha256=m.get("pdf_sha256"))
+            if native.is_file() and m.get("converter_sha256")==converter_hash and m.get("source_sha256") == hash_file(native, "sha256") and source["md5"] == hash_file(native, "md5"):
                 item["status"] = "current"
             else:
                 item["status"] = "previous_version"

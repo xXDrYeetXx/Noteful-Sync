@@ -10,7 +10,7 @@ import fitz
 NAME = 'latest-two.png'
 META = 'recent.json'
 PDF_NAME = 'latest_note.pdf'
-VERSION = 2
+VERSION = 3
 
 def document_identity(path):
     # Read footer section names; the native document UUID survives Drive ID replacement.
@@ -47,7 +47,7 @@ def encode(data, meta):
     return data[:-12]+struct.pack('>I',len(payload))+chunk+struct.pack('>I',zlib.crc32(chunk))+data[-12:]
 
 def render(item, root, previous):
-    info={k:item.get(k) for k in ('notebook','source_modified','source_md5','pdf_source_sha256','status','pdf_path','native_id','document_id')}
+    info={k:item.get(k) for k in ('notebook','source_modified','source_md5','pdf_source_sha256','pdf_sha256','status','pdf_path','native_id','document_id')}
     info['preview_version']=VERSION
     # Native document UUID distinguishes duplicate names across Drive file replacements.
     identity=item.get('document_id') or item.get('native_id') or item['notebook']

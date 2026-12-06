@@ -1,0 +1,5 @@
+Parsing modules tlv.py, container.py and ink.py from:
+https://github.com/openninoor/noteful-mcp
+Commit 175e8d7c5389a9505d0b9fca9082e69b0179b648
+Copyright (c) 2026 Ali Aksoy. MIT license, reproduced in LICENSE.
+The Noteful Sync validation and PDF rendering adapter is separate.

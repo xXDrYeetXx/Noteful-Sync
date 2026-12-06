@@ -95,10 +95,19 @@ def archive_file(src, dest):
         finally:
             Path(tmp).unlink(missing_ok=True)
 
+def converter_fingerprint():
+    """Hash every source module used by the converter, including vendor parsers."""
+    paths=[CONVERTER,CONVERTER.parent/"strict_decoder.py",CONVERTER.parent/"ink_render.py"]
+    paths += sorted((CONVERTER.parent/"noteful_reader").glob("*.py"))
+    h=hashlib.sha256()
+    for path in paths:
+        h.update(path.name.encode()+b"\0"+path.read_bytes()+b"\0")
+    return h.hexdigest()
+
 def convert_all(manifest, cycle_id, active=None):
     converted = skipped = 0
     errors = []
-    converter_hash = digest(CONVERTER)
+    converter_hash = converter_fingerprint()
     compatible = {converter_hash}
     failures = read_json(STATE / "conversion_failures.json", {})
     # Drive IDs change on edits; historical files are retained but not routinely rendered.
@@ -352,7 +361,7 @@ def run():
                         if pending:
                             watch.dirty.clear()
                         previous.update(watch.status())
-                    converter_version = CONVERTER.stat().st_mtime_ns
+                    converter_version = converter_fingerprint()
                     full = (manual or c != last_config or converter_version != last_converter
                             or previous.get("errors") or not last_audit
                             or time.monotonic()-last_audit >= c.get("full_audit_seconds",300)

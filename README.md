@@ -1,4 +1,4 @@
-# Noteful → ChatGPT
+# Noteful-Sync: Noteful → ChatGPT
 An experimental, self-hosted bridge for reviewing handwritten work in ChatGPT
 without a Mac, manual screenshots, or repeated notebook exports.
 
@@ -103,13 +103,22 @@ directory. A missing/replaced pinned file requires operator reconciliation.
 Do not discard the pin or overwrite unknown files blindly.
 
 ## Limitations
-Experimental reverse engineering of observed binary layouts: embedded PDF
-pages, certain pen strokes and straight lines, and restricted blank-template
-and mixed-PDF layouts. No comprehensive format coverage. Unsupported notebooks
-and unknown annotation records may fail conversion; some unrecognized content
-could be missed. Visually compare against an official export before relying on
-a new format. Ink rendering approximates proprietary ink outlines. The worker
-does not modify live Noteful documents. No Mac or direct iCloud access is used.
+Experimental package 1.21 decoder: validates the container index, page order,
+active objects, layer and image references, supported pen colors, pressure data,
+and pixel-eraser masks. Preserves embedded PDF pages and native paper PDFs.
+Supports standard straight lines, unrotated uncropped JPEG page elements and
+blank pages. Other active shapes, additional annotation collections, unknown
+ink flags, cropped images or unrecognized records fail closed rather than
+silently omitting content. No universal format coverage. Ink outlines and
+pressure widths are approximations. Page rendering is not guaranteed
+pixel-identical to Noteful; compare against an official export before relying
+on a new format. The worker never writes to native source files.
+
+The TLV, container and ink parsing modules derive from the MIT-licensed
+[noteful-mcp](https://github.com/openninoor/noteful-mcp) project; see
+[third-party notice](noteful_reader/NOTICE) and [MIT license](noteful_reader/LICENSE).
+The source is pinned to the commit in NOTICE; TLV type 0x14 handling is a
+local extension. The strict validation and vector PDF adapter are separate.
 
 The PNG uses observed revisions, not individual pen timestamps. First-seen
 notebooks fall back to the last page; simultaneous page changes use descending
@@ -130,7 +139,7 @@ separately configured credentials and a manually verified identity pin.
 ## Tests
 All included fixtures are synthetic. Run from the repository root:
 ```sh
-for test in test_drive_pull.py test_adaptive.py test_watch.py test_failover.py test_latest_preview.py test_latest_pdf.py test_latency.py test_pipeline.py; do
+for test in test_strict_decoder.py test_drive_pull.py test_adaptive.py test_watch.py test_failover.py test_latest_preview.py test_latest_pdf.py test_latency.py test_pipeline.py; do
   .venv/bin/python "$test" || exit 1
 done
 ```
@@ -148,6 +157,6 @@ performance guarantee.
 No personal notebooks, actual Drive IDs, credentials, account metadata,
 service configuration, or logs are included. Do not commit local data,
 filled-in custom instructions, state, or rclone configuration.
-This release candidate does not yet specify a project license; dependency
+This project does not yet specify a project-wide license; vendored code retains its MIT license and dependency
 licenses remain applicable. Review licensing before redistributing it.
 Not affiliated with Noteful, Google, or OpenAI.
