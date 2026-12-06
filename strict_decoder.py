@@ -362,9 +362,11 @@ def plan(source):
             elif ek==20:
                 require(set(f.key for f in body.fields)=={22,1,2,7,13} and all(abs(a-b)<1e-6 for a,b in zip(body.get(2),(ew,eh))),'Unsupported line geometry')
                 look=record(body.get(7),(2,3,4,5,6,7,8));color=rgba(record(look.get(7),(0,)).get(0))
-                require((look.get(4),look.get(5),look.get(6))==(1,1,0) and record(look.get(8),(0,)).get(0)==0 and record(look.get(3),(0,)).get(0)==0 and finite([look.get(2)]) and 0<look.get(2)<max(w,h),'Unsupported line appearance')
+                require((look.get(4),look.get(5),look.get(6))==(1,1,0) and record(look.get(8),(0,)).get(0) in (0,1) and record(look.get(3),(0,)).get(0)==0 and finite([look.get(2)]) and 0<look.get(2)<max(w,h),'Unsupported line appearance')
                 geo=record(body.get(13),(1,2));require(geo.get(2)==[0,1],'Unsupported line path');pts=geo.get(1)
                 require(len(pts)==4 and finite(pts) and all(-1e-5<=v<=lim+1e-5 for v,lim in zip(pts,(ew,eh,ew,eh))),'Invalid line points')
+                if look.get(8).get(0)==1:
+                    require(math.hypot(pts[2]-pts[0],pts[3]-pts[1])>4.5*look.get(2),'Unsupported short arrow')
             else:
                 raise ValueError('Unsupported active element kind '+str(ek))
         require(actual_images==image_refs,'Unmapped page image reference')
@@ -377,6 +379,35 @@ def plan(source):
     thumb={record(info.get(7)).get(1)}
     require(unused==thumb and all(c.objects[k].startswith(b'\xff\xd8\xff') for k in unused),'Unmapped file objects')
     return c,out
+
+def render_line(page,body,frame,sx,sy):
+    cx,cy,ew,eh,rot=frame
+    ax,ay,bx,by=body.get(13).get(1)
+    def xy(x,y):
+        dx,dy=x-ew/2,y-eh/2
+        return fitz.Point((cx+dx*math.cos(rot)-dy*math.sin(rot))*sx,
+                          (cy+dx*math.sin(rot)+dy*math.cos(rot))*sy)
+    look=body.get(7);color=look.get(7).get(0);width=look.get(2)
+    arrow=look.get(8).get(0)
+    if arrow==1:
+        # Verified native end arrow: filled triangle length 4.5 stroke
+        # widths, base width 4.5 widths, square-capped shaft to base center.
+        dx,dy=bx-ax,by-ay;length=math.hypot(dx,dy)
+        require(length>4.5*width,'Unsupported short arrow')
+        ux,uy=dx/length,dy/length
+        mx,my=bx-4.5*width*ux,by-4.5*width*uy
+        h=2.25*width
+        points=[xy(mx-h*uy,my+h*ux),xy(mx+h*uy,my-h*ux),xy(bx,by)]
+        sh=page.new_shape()
+        sh.draw_polyline(points+[points[0]])
+        sh.finish(color=None,fill=color[:3],fill_opacity=color[3],closePath=True)
+        sh.commit(overlay=True)
+        page.draw_line(xy(ax,ay),xy(mx,my),color=color[:3],stroke_opacity=color[3],
+                       width=width*sx,lineCap=2,overlay=True)
+    else:
+        require(arrow==0,'Unsupported line style')
+        page.draw_line(xy(ax,ay),xy(bx,by),color=color[:3],stroke_opacity=color[3],
+                       width=width*sx,lineCap=1,overlay=True)
 
 def convert_strict(source,destination):
     from ink_render import render_ink
@@ -434,12 +465,7 @@ def convert_strict(source,destination):
                     render_circle(page,body,e.get(2).get(1),sx,sy)
                     continue
                 if body.get(1)!=20:continue
-                cx,cy,ew,eh,rot=e.get(2).get(1);ax,ay,bx,by=body.get(13).get(1)
-                def xy(x,y):
-                    dx,dy=x-ew/2,y-eh/2
-                    return fitz.Point((cx+dx*math.cos(rot)-dy*math.sin(rot))*sx,(cy+dx*math.sin(rot)+dy*math.cos(rot))*sy)
-                look=body.get(7);color=look.get(7).get(0)
-                page.draw_line(xy(ax,ay),xy(bx,by),color=color[:3],stroke_opacity=color[3],width=look.get(2)*sx,lineCap=1,overlay=True)
+                render_line(page,body,e.get(2).get(1),sx,sy)
             stats[index+1]=len(strokes)
             counts[index+1]=len(elements)
         toc=imported_outline(c,c.document.get(2).get(0))

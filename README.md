@@ -106,7 +106,7 @@ Do not discard the pin or overwrite unknown files blindly.
 Experimental package 1.21 decoder: validates the container index, page order,
 active objects, layer and image references, supported pen colors, pressure data,
 and pixel-eraser masks. Preserves embedded PDF pages and native paper PDFs.
-Supports standard straight lines, solid and dashed circle outlines, rounded
+Supports standard straight lines, filled end arrows, solid and dashed circle outlines, rounded
 rectangles, closed polygon paths, cubic Bezier paths, unrotated JPEG elements
 with rectangular cropping, flat imported PDF outlines and
 blank pages. Other active shapes, unsupported line styles, additional annotation collections,
@@ -145,7 +145,7 @@ separately configured credentials and a manually verified identity pin.
 ## Tests
 All included fixtures are synthetic. Run from the repository root:
 ```sh
-for test in test_reference_formats.py test_outline_bounds.py test_circles.py test_strict_decoder.py test_drive_pull.py test_adaptive.py test_watch.py test_failover.py test_latest_preview.py test_latest_pdf.py test_latency.py test_pipeline.py; do
+for test in test_arrow.py test_reference_formats.py test_outline_bounds.py test_circles.py test_strict_decoder.py test_drive_pull.py test_adaptive.py test_watch.py test_failover.py test_latest_preview.py test_latest_pdf.py test_latency.py test_pipeline.py; do
   .venv/bin/python "$test" || exit 1
 done
 ```
