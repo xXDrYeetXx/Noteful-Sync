@@ -106,11 +106,17 @@ Do not discard the pin or overwrite unknown files blindly.
 Experimental package 1.21 decoder: validates the container index, page order,
 active objects, layer and image references, supported pen colors, pressure data,
 and pixel-eraser masks. Preserves embedded PDF pages and native paper PDFs.
-Supports standard straight lines, solid and dashed circle outlines, unrotated uncropped JPEG page elements and
-blank pages. Other active shapes, additional annotation collections, unknown
-ink flags, cropped images or unrecognized records fail closed rather than
-silently omitting content. No universal format coverage. Ink outlines and
-pressure widths are approximations. Page rendering is not guaranteed
+Supports standard straight lines, solid and dashed circle outlines, rounded
+rectangles, closed polygon paths, cubic Bezier paths, unrotated JPEG elements
+with rectangular cropping, flat imported PDF outlines and
+blank pages. Other active shapes, unsupported line styles, additional annotation collections,
+unknown ink flags, nonrectangular crops or unrecognized records fail closed rather than
+silently omitting content. No universal format coverage. Ink outlines, pressure widths, rounded corner geometry, and some style details
+are approximations. Finite off-page pen strokes are clipped at the page boundary;
+extreme coordinates are rejected. The two observed flag-18 straightened ink
+mask patterns are handled according to reference PDF comparisons; other
+extended mask variants are rejected. Image cropping is visual clipping, not
+redaction of the embedded source image. Page rendering is not guaranteed
 pixel-identical to Noteful; compare against an official export before relying
 on a new format. The worker never writes to native source files.
 
@@ -139,7 +145,7 @@ separately configured credentials and a manually verified identity pin.
 ## Tests
 All included fixtures are synthetic. Run from the repository root:
 ```sh
-for test in test_circles.py test_strict_decoder.py test_drive_pull.py test_adaptive.py test_watch.py test_failover.py test_latest_preview.py test_latest_pdf.py test_latency.py test_pipeline.py; do
+for test in test_reference_formats.py test_outline_bounds.py test_circles.py test_strict_decoder.py test_drive_pull.py test_adaptive.py test_watch.py test_failover.py test_latest_preview.py test_latest_pdf.py test_latency.py test_pipeline.py; do
   .venv/bin/python "$test" || exit 1
 done
 ```

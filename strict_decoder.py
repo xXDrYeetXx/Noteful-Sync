@@ -68,31 +68,39 @@ def decode_strokes(rec,w,h):
     dead,clocks=rec.get(3) or [],rec.get(4) or []
     require(len(dead)==len(clocks) and len(set(dead))==len(dead),'Invalid stroke tombstones')
     # Validate the stream sequentially before calling the permissive upstream decoder.
-    o=0
+    o=0; normalized=bytearray(); extended_ids=set()
     while o<len(data):
         tag=data[o:o+2]
         if tag==ink.COLOR:
             require(o+44<=len(data) and data[o+36:o+44]==bytes(8),'Unknown color record')
             rgba(struct.unpack_from('>4d',data,o+2))
             require(struct.unpack_from('>H',data,o+34)[0]==0,'Unsupported non-pen ink style')
-            o+=44
+            normalized.extend(data[o:o+44]);o+=44
             continue
         require(tag==ink.STROKE and o+56<=len(data),'Unknown or truncated stroke')
         tool=struct.unpack_from('>H',data,o+10)[0]
-        require(tool in (0,1,2,3),'Unsupported stroke flags')
-        n=struct.unpack_from('>I',data,o+52)[0]
+        require(tool in (0,1,2,3,18),'Unsupported stroke flags')
+        extra=8 if tool==18 else 0
+        require(o+56+extra<=len(data),'Truncated extended stroke')
+        if extra:require(data[o+36:o+44]==bytes(8),'Unknown extended stroke parameters')
+        n=struct.unpack_from('>I',data,o+52+extra)[0]
         require(1<=n<=100000,'Invalid stroke point count')
-        require(data[o+36:o+40]==bytes(4) and data[o+48:o+52]==bytes(4),'Unknown stroke parameters')
+        require(data[o+36:o+40]==bytes(4) and data[o+48+extra:o+52+extra]==bytes(4),'Unknown stroke parameters')
         dims=3 if tool&1 else 2
-        length=56+(8*n if tool&2 else 0)+(4*dims*n if n<=4 else 8*dims+2*dims*n)
+        length=56+extra+(8*n if tool&2 else 0)+(4*dims*n if n<=4 else 8*dims+2*dims*n)
         require(o+length<=len(data),'Truncated stroke points')
         if tool&2:
-            require(n>1 and struct.unpack_from('>II',data,o+56)==(0,n-1),'Invalid eraser mask length')
+            require(n>1 and struct.unpack_from('>II',data,o+56+extra)==(0,n-1),'Invalid eraser mask length')
+        if extra:
+            extended_ids.add(data[o+2:o+10])
+            # Observed bit-4 variant: eight extra zero bytes before width.
+            normalized.extend(data[o:o+10]+struct.pack('>H',2)+data[o+12:o+36]+data[o+44:o+length])
+        else:normalized.extend(data[o:o+length])
         o+=length
     require(o==len(data),'Incomplete ink stream')
     out=[]
     ids=set()
-    for s in ink.decode(data):
+    for s in ink.decode(bytes(normalized)):
         if isinstance(s,ink.Opaque):
             require(s.raw.startswith(ink.COLOR) and len(s.raw)==44,'Unrecognized ink record')
             continue
@@ -101,11 +109,51 @@ def decode_strokes(rec,w,h):
         ids.add(sid)
         require(finite([s.width]) and 0<s.width<=max(w,h),'Invalid pen width')
         rgba(s.color)
-        require(s.style==0 and s.points and all(finite(p) and -w<=p[0]<=2*w and -h<=p[1]<=2*h and 0<=p[2]<=1000 for p in s.points),'Invalid stroke coordinates')
+        # Finite off-page coordinates are legitimate; the PDF page boundary clips ink.
+        # Retain the full path so boundary-crossing segments are not altered.
+        require(s.style==0 and s.points and all(finite(p) and -4*w<=p[0]<=4*w and -4*h<=p[1]<=4*h and 0<=p[2]<=1000 for p in s.points),'Invalid stroke coordinates')
         if s.mask is not None:
             require(len(s.mask)==len(s.points)-1 and all(finite(pair) and all(0<=v<=1 for v in pair) for pair in s.mask),'Invalid eraser mask')
+        if s.id in extended_ids:normalize_straightened(s)
         out.append(s)
     return out
+
+def normalize_straightened(s):
+    """Narrow support for observed flag 18, confirmed by native PDF vectors.
+
+    Straightened paths remain continuous across interior masks. A terminal
+    erased suffix trims the line at (1-b) within its boundary segment.
+    Only the observed monotone, collinear, non-pressure variants are accepted.
+    Other extended flag/mask combinations are rejected.
+    """
+    p=s.points; m=s.mask
+    require(s.tool==2 and s.style==0 and m is not None and len(p)>=2
+            and len(m)==len(p)-1,'Unsupported straightened stroke')
+    dx,dy=p[-1][0]-p[0][0],p[-1][1]-p[0][1]
+    length=math.hypot(dx,dy)
+    require(length>0,'Degenerate straightened stroke')
+    ts=[]
+    for x,y,_ in p:
+        u,v=x-p[0][0],y-p[0][1]
+        require(abs(u*dy-v*dx)/length<=.0001*max(1,length),'Noncollinear extended stroke')
+        ts.append((u*dx+v*dy)/length**2)
+    require(all(a<=b for a,b in zip(ts,ts[1:])),'Nonmonotone extended stroke')
+    require(m[0]==(0.,0.),'Unsupported leading extended mask')
+    cut=len(m)
+    while cut>0 and m[cut-1]==(1.,1.):cut-=1
+    if cut<len(m):
+        require(cut>0 and m[cut-1][0]==1. and 0<m[cut-1][1]<1.
+                and all(pair==(0.,0.) for pair in m[:cut-1]),'Unsupported extended suffix mask')
+        a,b=p[cut-1],p[cut];t=1-m[cut-1][1]
+        end=tuple(x+(y-x)*t for x,y in zip(a,b))
+        s.points=[p[0],end]
+    else:
+        require(m[-1]==(0.,0.) and all(pair==(0.,0.) or
+                (0<pair[0]<1 and 0<pair[1]<1 and sum(pair)>=1) for pair in m),
+                'Unsupported extended interior mask')
+        s.points=[p[0],p[-1]]
+    s.mask=None
+    s.tool=0
 
 def circle_style(body,frame):
     """Observed native circle records, checked against an official PDF export.
@@ -157,6 +205,98 @@ def render_circle(page,body,frame,sx,sy):
                  lineCap=0 if mode else 1,lineJoin=1,closePath=True)
     shape.commit(overlay=True)
 
+def solid_shape_style(body,frame):
+    _,_,ew,eh,_=frame
+    require(len(body.get(2) or [])==2 and all(abs(a-b)<1e-5 for a,b in zip(body.get(2),(ew,eh))), 'Unsupported shape dimensions')
+    look=record(body.get(7),(2,3,4,5,6,7,8))
+    color=rgba(record(look.get(7),(0,)).get(0));width=look.get(2)
+    require((look.get(4),look.get(5),look.get(6))==(1,1,0) and record(look.get(8),(0,)).get(0)==0 and record(look.get(3),(0,)).get(0)==0 and finite([width]) and 0<width<100000,'Unsupported shape appearance')
+    kind=body.get(1);keys={f.key for f in body.fields}
+    if kind==3:
+        require(keys=={1,2,7,20,22} and body.get(20)==3.0 and ew>0 and eh>0,'Unsupported rounded rectangle')
+    else:
+        require(keys=={1,2,7,13,22},'Unsupported path shape fields')
+        geo=record(body.get(13),(1,2));pts=geo.get(1);cmd=geo.get(2)
+        require(isinstance(pts,list) and finite(pts) and all(-1e-5<=v<=lim+1e-5 for v,lim in zip(pts,[ew,eh]*(len(pts)//2))), 'Invalid shape points')
+        if kind==12:require(cmd in ([0,1,1,4],[0,1,1,1,4]) and len(pts)==2*(len(cmd)-1),'Unsupported closed polygon')
+        elif kind==21:require(cmd==[0,3] and len(pts)==8,'Unsupported cubic path')
+        else:raise ValueError('Unsupported path shape')
+    return width,color
+
+def draw_solid_shape(page,body,frame,sx,sy):
+    width,color=solid_shape_style(body,frame)
+    cx,cy,w,h,rot=frame
+    def xy(x,y):
+        dx,dy=x-w/2,y-h/2
+        return fitz.Point((cx+dx*math.cos(rot)-dy*math.sin(rot))*sx,(cy+dx*math.sin(rot)+dy*math.cos(rot))*sy)
+    sh=page.new_shape();kind=body.get(1)
+    if kind==3:
+        # Approximate the native continuous rounded corner with three cubic
+        # segments, using the normalized control ratios from a reference export.
+        r=min(w,h)*0.125
+        corner=[((0,0),(.288,0),(.432,0),(.587,.049)),
+                ((.587,.049),(.756,.110),(.890,.244),(.951,.413)),
+                ((.951,.413),(1,.568),(1,.712),(1,1))]
+        def cv(x,y,i):
+            if i==0:return (w-r+x*r,y*r)
+            if i==1:return (w-y*r,h-r+x*r)
+            if i==2:return (r-x*r,h-y*r)
+            return (y*r,r-x*r)
+        starts=[(r,0),(w,r),(w-r,h),(0,h-r)]
+        for i in range(4):
+            sh.draw_line(xy(*starts[i]),xy(*cv(0,0,i)))
+            for seg in corner:sh.draw_bezier(*(xy(*cv(x,y,i)) for x,y in seg))
+    else:
+        pts=body.get(13).get(1);pp=[xy(x,y) for x,y in zip(pts[::2],pts[1::2])]
+        if kind==12:sh.draw_polyline(pp+[pp[0]])
+        else:sh.draw_bezier(*pp)
+    sh.finish(color=color[:3],width=width*sx,stroke_opacity=color[3],lineCap=1,lineJoin=1,closePath=False)
+    sh.commit(overlay=True)
+
+def crop_geometry(body,frame):
+    geo=record(body.get(12),(1,2));pts=geo.get(1)
+    require(geo.get(2)==[0,1,1,1,4] and len(pts)==8 and finite(pts),'Unsupported image crop path')
+    x0,y0,x1,y1=pts[0],pts[1],pts[4],pts[5]
+    w,h=body.get(2);iw,ih=body.get(11)
+    require(finite((w,h,iw,ih)) and w>0 and h>0 and iw>0 and ih>0 and
+            pts==[x0,y0,x1,y0,x1,y1,x0,y1] and 0<=x0<x1<=w and 0<=y0<y1<=h,'Invalid rectangular crop')
+    require(abs(w/h-iw/ih)<.003 and abs(frame[2]/frame[3]-(x1-x0)/(y1-y0))<.003,'Image crop aspect mismatch')
+    return fitz.Rect(x0,y0,x1,y1),w,h
+
+def imported_outline(c,pages):
+    """Preserve observed flat native outline records corroborated by embedded PDF TOCs."""
+    entries=collection(c.document.get(5))
+    if not entries:
+        return []
+    pages=sorted(pages,key=lambda p:p.get(5))
+    byid={p.get(1):(i+1,p.get(4)) for i,p in enumerate(pages)}
+    original={}
+    ranks=set();targets=set();result=[]
+    for entry in entries:
+        record(entry,(1,2,3,4,5))
+        require([(f.key,f.flags,f.type) for f in entry.fields]==
+                [(1,0,5),(2,0,5),(3,8,5),(4,8,5),(5,8,5)],
+                'Unsupported outline record fields')
+        require(entry.get(3)=='' and entry.get(2) in byid,'Unsupported outline parent or target')
+        title,rank=entry.get(4),entry.get(5)
+        require(isinstance(title,str) and bool(title) and len(title)<=4096
+                and isinstance(rank,str) and bool(rank) and rank not in ranks,
+                'Invalid outline title or rank')
+        ranks.add(rank)
+        page,style=byid[entry.get(2)]
+        require(style.get(0)==1,'Outline target is not an imported PDF page')
+        bid,idx=style.get(4),style.get(3)
+        require(bid in c.file_ids() and isinstance(idx,int) and idx>=0,'Invalid outline source')
+        if bid not in original:
+            with fitz.open(stream=c.objects[bid],filetype='pdf') as pdf:
+                toc=pdf.get_toc()
+                require(all(row[0]==1 for row in toc),'Unsupported nested imported outline')
+                original[bid]={(row[1],row[2]) for row in toc}
+        require((title,idx+1) in original[bid] and (title,page) not in targets,
+                'Native outline does not match embedded PDF')
+        targets.add((title,page));result.append((rank,[1,title,page]))
+    return [row for _,row in sorted(result)]
+
 def plan(source):
     c=container(source); d=record(c.document,(1,2,3,4,5,6,7,8,9,10))
     require(d.get(1)==c.doc_id,'Document identity mismatch')
@@ -165,12 +305,13 @@ def plan(source):
     require(len(lr.get(1))==len(lr.get(2))==len(lr.get(3))==1 and lr.get(3)==[1],'Unsupported layer index')
     require(len(layers)==1 and all(layers[0].get(k,0)==0 for k in (2,4,5,7)) and layers[0].get(6)==1.0,'Unsupported layer configuration')
     record(layers[0],(1,2,3,4,5,6,7))
-    for k in (4,5,7,10):
+    for k in (4,7,10):
         require(not collection(d.get(k)),'Unsupported document annotation collection')
     pages=collection(d.get(2))
     require(0<len(pages)<=1000,'Invalid page count')
     ranks=[p.get(5) for p in pages]
     require(all(isinstance(r,str) and r for r in ranks) and len(set(ranks))==len(ranks),'Ambiguous page order')
+    imported_outline(c,pages)
     seen=set();used=set();out=[]
     for p in sorted(pages,key=lambda p:p.get(5)):
         record(p,(1,2,4,5,6,7,9))
@@ -209,10 +350,13 @@ def plan(source):
             ek=body.get(1)
             require(body.get(22)==288,'Unsupported element version')
             if ek==1:
-                require(not body.get(12) and body.get(21) in (None,0) and body.get(24)==1 and abs(rotation)<1e-6 and ew>0 and eh>0,'Unsupported cropped/rotated image')
+                require(body.get(21) in (None,0) and body.get(24)==1 and abs(rotation)<1e-6 and ew>0 and eh>0,'Unsupported cropped/rotated image')
                 file=body.get(10)
                 require(file in image_refs and file in c.file_ids() and c.objects[file].startswith(b'\xff\xd8\xff'),'Invalid image reference')
+                if body.get(12):crop_geometry(body,frame)
                 actual_images.add(file);used.add(file)
+            elif ek in (3,12,21):
+                solid_shape_style(body,frame)
             elif ek==6:
                 circle_style(body,frame)
             elif ek==20:
@@ -255,7 +399,14 @@ def convert_strict(source,destination):
                 body=e.get(6)
                 if body.get(1)!=1:continue
                 cx,cy,ew,eh,rot=e.get(2).get(1)
-                page.insert_image(fitz.Rect((cx-ew/2)*sx,(cy-eh/2)*sy,(cx+ew/2)*sx,(cy+eh/2)*sy),stream=c.objects[body.get(10)],keep_proportion=False,overlay=True)
+                rect=fitz.Rect((cx-ew/2)*sx,(cy-eh/2)*sy,(cx+ew/2)*sx,(cy+eh/2)*sy)
+                if body.get(12):
+                    crop,iw,ih=crop_geometry(body,e.get(2).get(1))
+                    with fitz.open() as image_doc:
+                        ip=image_doc.new_page(width=iw,height=ih)
+                        ip.insert_image(ip.rect,stream=c.objects[body.get(10)],keep_proportion=False)
+                        page.show_pdf_page(rect,image_doc,0,clip=crop,keep_proportion=False,overlay=True)
+                else:page.insert_image(rect,stream=c.objects[body.get(10)],keep_proportion=False,overlay=True)
             batch=page.new_shape()
             for s in strokes:
                 for run in s.runs():
@@ -276,6 +427,9 @@ def convert_strict(source,destination):
             batch.commit(overlay=True)
             for e in elements:
                 body=e.get(6)
+                if body.get(1) in (3,12,21):
+                    draw_solid_shape(page,body,e.get(2).get(1),sx,sy)
+                    continue
                 if body.get(1)==6:
                     render_circle(page,body,e.get(2).get(1),sx,sy)
                     continue
@@ -288,6 +442,8 @@ def convert_strict(source,destination):
                 page.draw_line(xy(ax,ay),xy(bx,by),color=color[:3],stroke_opacity=color[3],width=look.get(2)*sx,lineCap=1,overlay=True)
             stats[index+1]=len(strokes)
             counts[index+1]=len(elements)
+        toc=imported_outline(c,c.document.get(2).get(0))
+        if toc:doc.set_toc(toc)
         doc.save(destination,garbage=4,deflate=True)
     print('Decoded strokes by page:',stats)
     print('Decoded elements by page:',counts)
